@@ -24,11 +24,24 @@ export class CloudStore {
   private client: SupabaseClient<Database>;
   readonly userId: string;
   constructor(client: SupabaseClient<Database>, userId: string) { this.client = client; this.userId = userId; }
-  async load(): Promise<Snapshot | null> {
-    const { data, error } = await this.client.from('user_data').select('user_id,data,revision,write_id,previous').eq('user_id', this.userId).retry(false).maybeSingle();
+  private async read(signal?: AbortSignal): Promise<Snapshot | null> {
+    const query = this.client.from('user_data').select('user_id,data,revision,write_id,previous').eq('user_id', this.userId).retry(false);
+    if (signal) query.abortSignal(AbortSignal.any([signal, AbortSignal.timeout(15000)]));
+    const { data, error } = await query.maybeSingle();
     if (error) throw new CloudError('unavailable', 'クラウドを読み込めません。接続を確認して再取得してください。');
-    this.snapshot = data ? decodeRow(data, this.userId) : null;
+    return data ? decodeRow(data, this.userId) : null;
+  }
+  async load(): Promise<Snapshot | null> {
+    this.snapshot = await this.read();
     return this.snapshot;
+  }
+  // Advance the writer's revision only if the same UI accepts this exact read.
+  async reconcile(signal: AbortSignal, accept: (data: AppData) => boolean) {
+    const base = this.snapshot;
+    if (!base || this.busy || signal.aborted) return;
+    const next = await this.read(signal);
+    if (!next || signal.aborted || this.busy || this.snapshot !== base || next.revision <= base.revision) return;
+    if (accept(next.data)) this.snapshot = next;
   }
   async save(next: AppData, replacement = false): Promise<Snapshot> {
     if (this.busy) throw new CloudError('busy', '保存中です。');
@@ -63,4 +76,4 @@ export class CloudStore {
 }
 
 /** A persistence backend for the shared application model. */
-export type DataStore = Pick<CloudStore, 'load' | 'save'>;
+export type DataStore = Pick<CloudStore, 'load' | 'save'> & Partial<Pick<CloudStore, 'reconcile'>>;

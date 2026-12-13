@@ -1,6 +1,6 @@
 # 音声登録 API（隔離検証）
 
-`supabase/functions/voice-registration` は既存の Google ログインと、個人用 Site からの依頼を別々に認証する。食品を読み出す・編集する・削除する経路はない。新しい在庫の追加は下書きの確定だけ。画面上の確認と、サーバーによる認証・認可は別で、発話そのものや「はい」を署名しているわけではない。
+`supabase/functions/voice-registration` は既存の Google ログインと、個人用 Site からの依頼を別々に認証する。既存在庫を読み出す・編集する・削除する経路はない。新しい在庫の追加は下書きの確定だけ。画面上の確認と、サーバーによる認証・認可は別で、発話そのものや「はい」を署名しているわけではない。
 
 ## ローカルの検証
 
@@ -33,6 +33,7 @@ Node テストは同じリクエストハンドラーに架空の Auth と RPC �
 | Web | POST /connection/revoke | 空オブジェクト | revoked |
 | Site | POST /pairing/exchange | code, verifier | grantId, token, expiresAt（サーバー内限定） |
 | Site | POST /drafts | requestId, items | draftId, expiresAt, items |
+| Site | POST /drafts/{draftId}/recover | requestId | draftId, requestId, expiresAt, items |
 | Site | POST /drafts/{draftId}/commit | 空オブジェクト | receiptId, requestId, count, revision, replayed, reminderUpdated |
 
 Web は許可した Origin と本人の Bearer JWT 必須。Site はブラウザの Origin や Authorization を送らない。初回の state と verifier はそれぞれ独立した 64 桁の小文字 16 進乱数。challenge は verifier 文字列の UTF-8 SHA-256 の小文字 16 進表現。取引を開始したブラウザ、所有者、state、固定の戻り先を Site と Web で照合する。code は 5 分で失効し、一度だけ交換できる。発行後の token は Site が保護し、チャットにもツール結果にも返さない。
@@ -49,4 +50,4 @@ token（交換時は空行）
 送信する生の本文バイト列の SHA-256（小文字 16 進）
 ```
 
-requestId と draftId は小文字 UUID v4。items は 1〜20 件の絶対日付を確定済みの食品で、FoodForm から initialQuantity を除いたもの。新しい下書きで前の未確定分を失効させる。同じ下書きの確定再送には、同じ draftId と新しい nonce・署名を使う。別の下書きに置き換えて自動再登録しない。下書き時と在庫の版が変わった場合は再確認する。 別 requestId でも確定から 90 秒以内に同じ一括登録を検知した場合、`409 possible_duplicate` で保留する。
+requestId と draftId は小文字 UUID v4。items は 1〜20 件の絶対日付を確定済みの食品で、FoodForm から initialQuantity を除いたもの。新しい下書きで前の未確定分を失効させる。再確認は同じ本人・連携・draftId・requestId に対応する未確定で有効な下書きが対象。在庫の版も照合し、期限を延ばさず内容だけ返す。再確認では確定しない。同じ下書きの確定再送には、同じ draftId と新しい nonce・署名を使う。別の下書きに置き換えて自動再登録しない。下書き時と在庫の版が変わった場合は再確認する。 別 requestId でも確定から 90 秒以内に同じ一括登録を検知した場合、`409 possible_duplicate` で保留する。

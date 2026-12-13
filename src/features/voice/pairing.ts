@@ -6,7 +6,7 @@ export type VoiceAction = 'connection' | 'pairing/authorize' | 'connection/revok
 export type Pairing = { challenge: string; state: string; expires: number };
 
 export function siteFor(flag?: string, origin?: string) {
-  return flag === 'true' && origin && /^https:\/\/[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.chatgpt\.site$/.test(origin)
+  return flag === 'true' && origin && /^https:\/\/(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){1,2}chatgpt\.site$/.test(origin)
     ? origin : null;
 }
 
