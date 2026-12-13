@@ -14,7 +14,7 @@ async function register(page, name, date, kind = '賞味期限', place = '冷蔵
   await page.getByRole('button', { name: '食品を登録', exact: true }).last().click();
   const dialog = page.getByRole('dialog', { name: '食品を登録' });
   await dialog.getByRole('textbox', { name: /食品名/ }).fill(name);
-  await dialog.getByLabel('期限の種類').selectOption({ label: kind });
+  await dialog.getByRole('radio', { name: kind, exact: true }).check();
   await dialog.getByLabel('期限の日付').fill(date);
   await dialog.getByLabel('保存場所').selectOption({ label: place });
   await dialog.getByRole('button', { name: '登録する' }).click();

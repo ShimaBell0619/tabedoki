@@ -53,7 +53,7 @@ for (const width of [320, 390, 430, 1440]) {
     await expect(dialog.getByLabel(/期限の日付/)).toBeFocused();
     await expect(dialog.getByLabel('数量', { exact: true })).toHaveValue('9');
     await expect(dialog.getByLabel('食品カテゴリ')).toHaveValue('eggs-dairy');
-    await expect(dialog.getByLabel('期限の種類')).toHaveValue('use-by');
+    await expect(dialog.getByRole('radio', { name: '消費期限' })).toBeChecked();
     await dialog.getByRole('button', { name: 'キャンセル' }).click();
     expect((await saved(page)).shopping).toHaveLength(1);
     await page.getByRole('button', { name: '牛乳を在庫に登録' }).click();

@@ -2,9 +2,16 @@ import { Input } from '@/components/ui/input';
 import { useId, type RefObject } from 'react';
 import { parseDeadline } from '../../domain/deadline';
 
-type Props = { value: string; onChange: (value: string) => void; inputRef: RefObject<HTMLInputElement | null> };
+type Props = {
+  value: string;
+  onChange: (value: string) => void;
+  inputRef: RefObject<HTMLInputElement | null>;
+  error?: string;
+  onMissing?: () => void;
+  hint?: string;
+};
 
-export function DeadlineInput({ value, onChange, inputRef }: Props) {
+export function DeadlineInput({ value, onChange, inputRef, error, onMissing, hint = '8桁で入力、またはカレンダーから選択' }: Props) {
   const id = useId();
   const iso = parseDeadline(value);
   return <div className="deadline-input [&_.form-help]:my-2">
@@ -12,7 +19,15 @@ export function DeadlineInput({ value, onChange, inputRef }: Props) {
     <div className="mt-[7px] flex gap-2">
       <Input id={id} ref={inputRef} type="text" inputMode="numeric" required maxLength={10}
         className="min-w-0 flex-1" placeholder="YYYYMMDD" autoComplete="off" value={value}
-        aria-describedby={`${id}-help`} onChange={event => onChange(event.target.value)} />
+        aria-invalid={error === undefined ? undefined : Boolean(error)}
+        aria-describedby={error ? `${id}-error` : `${id}-help`}
+        onInvalid={event => {
+          if (!onMissing || !event.currentTarget.validity.valueMissing) return;
+          event.preventDefault();
+          onMissing();
+          if (event.currentTarget.form?.querySelector(':invalid') === event.currentTarget) event.currentTarget.focus();
+        }}
+        onChange={event => onChange(event.target.value)} />
       <div className="relative flex size-[46px] shrink-0 items-center justify-center rounded-[9px] border border-input bg-surface text-primary
         focus-within:outline-3 focus-within:outline-offset-2 focus-within:outline-focus">
         <svg className="pointer-events-none size-5" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -32,9 +47,9 @@ export function DeadlineInput({ value, onChange, inputRef }: Props) {
           onChange={event => { if (event.target.value) onChange(event.target.value.replaceAll('-', '')); }} />
       </div>
     </div>
-    <p id={`${id}-help`} className="form-help mt-[-4px] text-xs leading-[1.7] text-muted">
-      {iso ? `${Number(iso.slice(0, 4))}年${Number(iso.slice(5, 7))}月${Number(iso.slice(8))}日` :
-        '8桁で入力、またはカレンダーから選択'}
-    </p>
+    {error ? <p id={`${id}-error`} role="alert" className="my-2 text-[13px] text-expired">{error}</p> :
+      <p id={`${id}-help`} className="form-help mt-[-4px] text-xs leading-[1.7] text-muted">
+        {iso ? `${Number(iso.slice(0, 4))}年${Number(iso.slice(5, 7))}月${Number(iso.slice(8))}日` : hint}
+      </p>}
   </div>;
 }

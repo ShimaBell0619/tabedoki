@@ -58,7 +58,7 @@ test('定番の追加・編集・削除を保存し、在庫を変えず新規�
     await openCandidates(dialog);
   await dialog.getByRole('button', { name: '定番の低脂肪牛乳', exact: true }).click();
   await expect(dialog.getByLabel('数量', { exact: true })).toHaveValue('2');
-  await expect(dialog.getByLabel('期限の種類')).toHaveValue('use-by');
+  await expect(dialog.getByRole('radio', { name: '消費期限' })).toBeChecked();
   await expect(dialog.getByLabel(/期限の日付/)).toHaveValue('');
   await dialog.getByLabel(/期限の日付/).fill('2026-12-20');
   await dialog.getByRole('button', { name: '登録する', exact: true }).click();
