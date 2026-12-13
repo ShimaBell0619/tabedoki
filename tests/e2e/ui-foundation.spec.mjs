@@ -59,6 +59,8 @@ for (const width of [320, 390, 1440]) {
     await expect(dialog.getByRole('button', { name: '定番のチーズ', exact: true })).toBeFocused();
     await dialog.getByRole('button', { name: '閉じる', exact: true }).focus();
     await page.keyboard.press('Tab');
+    await expect(dialog.getByRole('button', { name: '定番・以前の登録から入力' })).toBeFocused();
+    await page.keyboard.press('Tab');
     await expect(dialog.getByRole('button', { name: '定番のたまご', exact: true })).toBeFocused();
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);

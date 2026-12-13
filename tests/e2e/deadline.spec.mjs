@@ -8,7 +8,8 @@ test.beforeEach(async ({ page }) => {
 });
 test.afterEach(async ({ page }) => expect(page.__deadlineErrors).toEqual([]));
 
-test('数字/ISO/カレンダー・途中入力・不正日付・候補選択を確認する', async ({ page }) => {
+test('数字/ISO/カレンダー・途中入力・不正日付・候補選択を確認する', async ({ page }, info) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.addInitScript(() => {
     window.__pickerOpens = 0;
     HTMLInputElement.prototype.showPicker = function () {
@@ -31,9 +32,16 @@ test('数字/ISO/カレンダー・途中入力・不正日付・候補選択を
   await expect.poll(() => page.evaluate(() => window.__pickerOpens)).toBe(2);
   await deadline.fill('20270229');
   await dialog.getByRole('button', { name: '登録する', exact: true }).click();
-  await expect(dialog.getByRole('alert')).toContainText('実在する日付');
+  await expect(deadline).toBeFocused();
+  await expect(deadline).toHaveAttribute('aria-invalid', 'true');
+  await expect(deadline).toHaveAccessibleDescription(/実在する日付/);
+  await expect(dialog.locator('.deadline-input').getByRole('alert')).toContainText('実在する日付');
   await expect(deadline).toHaveValue('20270229');
+  await page.screenshot({ path: info.outputPath('invalid-deadline-390.png') });
   await deadline.fill('2028-02-29');
+  await expect(dialog.getByRole('alert')).toHaveCount(0);
+  await expect(deadline).toHaveAttribute('aria-invalid', 'false');
+  await expect(deadline).toHaveAccessibleDescription('2028年2月29日');
   await expect(dialog.getByText('2028年2月29日')).toBeVisible();
   await dialog.getByRole('button', { name: '定番・以前の登録から入力' }).click();
   await dialog.getByRole('button', { name: '定番の納豆', exact: true }).click();
