@@ -16,7 +16,10 @@
 - アプリ生成のstateを返し、Siteは独立したverifierと世代を発行。URLフラグメントは直ちに消去し、Site側のタブにはstateと乱数だけを保存。所有者・固定の宛先・タブ・state・5分間の期限を照合して引換を一度だけ開始。完了時も同じ世代のときだけ原子的に保存する。許可後の引換が不明な場合は前の宛先を使わない。別タブが先に完了しても古い引換は上書きできない。
 - D1の `DB` に所有者・環境別で最新の連携試行と権限を各1行保持。verifierと権限は別鍵のAES-GCMで暗号化。期限切れは使用不可。再連携時に置換するが自動物理削除ではない。食品・音声・確認発話はSite DBに記録しない。食品情報はMCPの入出力と下書きAPIで扱う。認証情報、署名、引換コード、応答全文をログやモデルに渡さない。
 - `prepare_food_registration` は1〜20件。相対日は対話側で日本時間の絶対日に直し、曖昧なら聞き返す。15秒のリース中は別の準備を保留し、遅れた応答はrequestIdで排除。手直し後は前の下書きを確定しない。90秒以内の重複候補は自動再送しない。
+- `recover_food_registration` は引数なしの再確認専用。会話でIDを見失った場合、同じ本人・連携世代でD1に残る正確なdraftIdとrequestIdの組を毎回新しいnonceで署名し、APIで照合。食品の原文はD1に保存せず、下書きの期限も延ばさない。準備中・失効・確定済み・在庫の版違い・照会中の差替えでは内容を返さない。
+- 再確認の結果は「その会話の下書き」とは限らない。食品を本人の依頼と照合し、内容が違えば中止する。合っていても必ずもう一度読み上げて**新たな別発話**で承認を求め、同じターンで確定しない。IDを本人に読み上げさせない。
 - `commit_food_registration` はその会話で直前に返された正確なdraftIdのみ。省略・別ID・食品の差替え・承認フラグは不可。確認後の同じIDでのみ再照会できる。受付番号・依頼ID・件数・版を照合し、結果不明時は新しく登録しない。在庫の閲覧・変更・削除や直接追加のツールはない。
+- 成功時は `outputSchema` に対応した `structuredContent` と同内容のJSONテキストを返す。`awaiting_confirmation`（初回）と `awaiting_reconfirmation`（再確認）はどちらも未登録。登録成功は `committed` のみ。エラー時に成功データは返さない。
 - 読み上げと別発話の確認は**対話側の手順**。MCP呼出しだけで音声の真正性、別の会話ターン、発話者の意思をサーバーが証明するわけではない。プラットフォームでのツール確認や非公開アクセスを弱めない。
 
 ## 隔離試験と未確認の境界
@@ -28,6 +31,6 @@ npm test
 
 Node標準SQLiteにD1相当の薄いアダプターを被せ、実際のEdgeハンドラーで署名を検証し、RPCだけ模擬する。試験は `TEST_` 接頭辞・架空の宛先・注入した通信だけを使用し、実通信を禁止する。テスト入口は `tests/voice-site.test.mjs`。Site本体は `worker.mjs` の既定エクスポートで、テスト設定では起動しない。
 
-将来の個別承認後に必要な設定名：`VOICE_ENABLED=true`、`VOICE_RUNTIME=live`、`LIVE_SITE_OWNER_ID`、`LIVE_SITE_ORIGIN`（単一の *.chatgpt.site）、`LIVE_APP_ORIGIN`、`LIVE_SUPABASE_URL`（単一プロジェクト）、`LIVE_SUPABASE_PUBLISHABLE_KEY`、`LIVE_VOICE_SITE_SECRET`（Edgeと共有）、`LIVE_VOICE_STORAGE_KEY`（暗号化専用）。各originはパスのないHTTPS。秘密は別々に生成した32バイト小文字16進で、サーバー専用。SiteのD1バインド名は `DB`、MCP入口は `POST /mcp`。設定値や鍵をリポジトリに書かない。
+将来の個別承認後に必要な設定名：`VOICE_ENABLED=true`、`VOICE_RUNTIME=live`、`LIVE_SITE_OWNER_ID`、`LIVE_SITE_ORIGIN`（`https://<site>.chatgpt.site` または `https://<site>.<namespace>.chatgpt.site` のいずれか1件）、`LIVE_APP_ORIGIN`、`LIVE_SUPABASE_URL`（単一プロジェクト）、`LIVE_SUPABASE_PUBLISHABLE_KEY`、`LIVE_VOICE_SITE_SECRET`（Edgeと共有）、`LIVE_VOICE_STORAGE_KEY`（暗号化専用）。3つのoriginは別々に固定し、英小文字のHTTPS・ポート指定やパスなしの完全一致とする。ワイルドカードや受信ヘッダーからの宛先決定は不可。アプリの独自ドメインも明示設定する。署名付き通信はWorkersで `redirect: manual` を使用し、転送先へ認証情報を送らずに3xxなどを拒否する。秘密は別々に生成した32バイト小文字16進で、サーバー専用。SiteのD1バインド名は `DB`、MCP入口は `POST /mcp`。設定値や鍵をリポジトリに書かない。
 
 実SitesのID付与・Cookie・MCP呼出し時のOrigin有無、実D1のマイグレーションと同時実行、Google認証、実在庫、端末上の会話・追加確認は隔離試験の対象外。別途、非公開の検証先で照合するまで公開・本番接続しない。
