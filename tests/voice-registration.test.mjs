@@ -233,3 +233,41 @@ test('音声API: 許可したパス・HTTPメソッド以外の読み書きな�
   await check(await run(browser('/connection', {})), 405);
   assert.equal(calls.length, 0);
 });
+
+test('音声API: 署名した下書きIDと依頼IDの組だけを再表示し、確定処理を呼ばない', async () => {
+  const path = '/drafts/' + draft + '/recover';
+  const expiresAt = new Date(Date.now() + 60_000).toISOString();
+  const db = { draft_id: draft, request_id: reqId, expires_at: expiresAt, items: batch.items };
+  const { run, calls } = harness({ ...db, internal: grant });
+  const result = await check(await run(signed(path, { requestId: reqId })), 200);
+  assert.deepEqual(result, { draftId: draft, requestId: reqId, expiresAt, items: batch.items });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].target, 'https://db.invalid/rest/v1/rpc/voice_recover_draft');
+  assert.deepEqual(JSON.parse(calls[0].body), { p_draft_id: draft, p_request_id: reqId });
+  for (const bad of [{ draft_id: randomUUID() }, { request_id: randomUUID() }, { items: [] },
+    { expires_at: 'bad' }, { items: [{ ...milk, extra: grant }] }]) {
+    await check(await harness({ ...db, ...bad }).run(signed(path, { requestId: reqId })), 503, 'unavailable');
+  }
+  const past = harness({ ...db, expires_at: new Date(0).toISOString() });
+  await check(await past.run(signed(path, { requestId: reqId })), 410, 'expired');
+});
+
+test('音声API: 依頼IDの省略・余計な項目・署名の流用・ブラウザ操作をDBの前で拒否', async () => {
+  const path = '/drafts/' + draft + '/recover';
+  const { run, calls } = harness();
+  for (const body of [{}, { requestId: 'bad' }, { requestId: reqId, items: [] }, { requestId: reqId, userId: user.id }]) {
+    await check(await run(signed(path, body)), 400, 'invalid_input');
+  }
+  await check(await run(browser(path)), 405);
+  await check(await run(signed(path, { requestId: reqId }, { grant: '' })), 401, 'unauthorized');
+  await check(await run(signed(path, { requestId: reqId }, { time: '1700000000' })), 401, 'unauthorized');
+  const original = signed(path, { requestId: reqId });
+  const wrongPath = new Request(url + '/drafts/' + draft + '/commit', {
+    method: 'POST', headers: original.headers, body: await original.text(),
+  });
+  await check(await run(wrongPath), 401, 'unauthorized');
+  const cross = signed(path, { requestId: reqId });
+  cross.headers.set('origin', origin);
+  await check(await run(cross), 401, 'unauthorized');
+  assert.equal(calls.length, 0);
+});

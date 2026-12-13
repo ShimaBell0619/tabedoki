@@ -35,6 +35,16 @@ begin
     'x-voice-nonce',coalesce(nonce,replace(gen_random_uuid()::text,'-','')),'x-tabedoki-grant',token)::text,true);
 end $$;
 
+-- A denied recovery must not fall through to commit or reveal the pending food.
+create function pg_temp.recovery_denied(id uuid, request uuid, reason text)
+returns void language plpgsql as $$
+begin
+  perform public.voice_recover_draft(id,request);
+  raise exception 'unexpected recovery success: %',reason;
+exception when sqlstate 'PT401' or sqlstate 'PT403' or sqlstate 'PT409' or sqlstate 'PT410' then
+  if sqlerrm <> reason then raise; end if;
+end $$;
+
 create function pg_temp.foods()
 returns jsonb language sql as $$
   select '[
@@ -58,6 +68,12 @@ begin
     or has_table_privilege('anon','tabedoki_voice.links','SELECT')
     or has_table_privilege('authenticated','tabedoki_voice.drafts','UPDATE')
     or has_function_privilege('anon','tabedoki_voice.google_user()','EXECUTE')
+    or has_schema_privilege('tabedoki_voice_writer','tabedoki_voice','CREATE')
+    or has_function_privilege('authenticated','public.voice_recover_draft(uuid,uuid)','EXECUTE')
+    or has_function_privilege('service_role','public.voice_recover_draft(uuid,uuid)','EXECUTE')
+    or has_function_privilege('authenticated','tabedoki_voice.recover_draft(uuid,uuid)','EXECUTE')
+    or not exists (select 1 from pg_proc where oid='tabedoki_voice.recover_draft(uuid,uuid)'::regprocedure
+                    and proowner='tabedoki_voice_writer'::regrole and prosecdef)
     or has_function_privilege('anon','public.voice_authorize(text)','EXECUTE')
     or has_function_privilege('authenticated','public.voice_commit_draft(uuid)','EXECUTE')
     or exists(select 1 from pg_proc where pronamespace='public'::regnamespace and proname like 'voice_%' and prosecdef)
@@ -72,11 +88,24 @@ do $$ begin
   exception when sqlstate 'PT403' then null; end;
 end $$;
 reset role;
+-- Managed Auth need not grant USAGE to the restricted machine role.
+-- The verified claims JSON can be the only source of the PostgREST subject.
+revoke usage on schema auth from tabedoki_voice_writer;
 insert into tabedoki_voice.settings(proof_hash) values(sha256(convert_to(repeat('f',64),'UTF8')));
 set local role authenticated;
 do $$
 declare n integer;
 begin
+  perform pg_temp.google(1);
+  perform set_config('request.jwt.claim.sub','',true);
+  if public.voice_connection()->'connected' is distinct from 'false'::jsonb then
+    raise exception 'verified subject failed without auth schema access';
+  end if;
+  perform set_config('request.jwt.claim.sub',gen_random_uuid()::text,true);
+  begin
+    perform public.voice_connection();
+    raise exception 'disjoint subject accepted';
+  exception when sqlstate 'PT401' then null; end;
   perform pg_temp.google(1,'email');
   begin
     perform public.voice_authorize(pg_temp.challenge());
@@ -134,6 +163,7 @@ declare
   token text := current_setting('fixture.token1');
   request_id uuid := gen_random_uuid();
   first_draft jsonb;
+  first_id uuid;
   second_draft jsonb;
   invalid jsonb;
   result jsonb;
@@ -192,10 +222,28 @@ begin
   exception when sqlstate 'PT409' then
     if sqlerrm <> 'request_conflict' then raise; end if;
   end;
-  second_draft := public.voice_create_draft(gen_random_uuid(),pg_temp.foods());
+  -- Recover only the current, exact, uncommitted draft. Never extend the TTL.
+  first_id := (first_draft->>'draft_id')::uuid;
+  perform pg_temp.machine(token);
+  if public.voice_recover_draft(first_id,request_id) is distinct from
+       (first_draft || jsonb_build_object('request_id',request_id)) then
+    raise exception 'recovery changed the draft';
+  end if;
+  perform pg_temp.recovery_denied(first_id,request_id,'nonce_reused');
+  perform pg_temp.machine(current_setting('fixture.token2'));
+  perform pg_temp.recovery_denied(first_id,request_id,'unauthorized');
+  perform pg_temp.machine(token);
+  perform pg_temp.recovery_denied(first_id,gen_random_uuid(),'unauthorized');
+  perform pg_temp.recovery_denied(gen_random_uuid(),request_id,'unauthorized');
+  perform set_config('request.headers','{}',true);
+  perform pg_temp.recovery_denied(first_id,request_id,'forbidden');
+  perform pg_temp.machine(token);
+  perform set_config('fixture.ready_request',gen_random_uuid()::text,true);
+  second_draft := public.voice_create_draft(current_setting('fixture.ready_request')::uuid,pg_temp.foods());
   perform pg_temp.machine(token);
   begin
-    perform public.voice_commit_draft((first_draft->>'draft_id')::uuid);
+    perform pg_temp.recovery_denied(first_id,request_id,'superseded');
+    perform public.voice_commit_draft(first_id);
     raise exception 'superseded draft committed';
   exception when sqlstate 'PT409' then
     if sqlerrm <> 'superseded' then raise; end if;
@@ -209,10 +257,25 @@ begin
 end $$;
 reset role;
 do $$ begin
-  if exists(select 1 from public.user_data where revision<>1 or data->'items'<>'[]'::jsonb) then
+  if (select count(*) from tabedoki_voice.drafts) <> 2
+    or (select count(*) from tabedoki_voice.drafts where items is not null) <> 1
+    or exists(select 1 from public.user_data where revision<>1 or data->'items'<>'[]'::jsonb) then
     raise exception 'draft creation or denial modified inventory';
   end if;
 end $$;
+
+-- A newly issued grant for the same account cannot revive the old draft.
+savepoint before_rotation;
+update tabedoki_voice.links set grant_id=gen_random_uuid()
+  where grant_id=(select grant_id from tabedoki_voice.drafts where draft_id=current_setting('fixture.ready')::uuid);
+set local role anon;
+do $$ begin
+  perform pg_temp.machine(current_setting('fixture.token1'));
+  perform pg_temp.recovery_denied(current_setting('fixture.ready')::uuid,
+    current_setting('fixture.ready_request')::uuid,'unauthorized');
+end $$;
+rollback to before_rotation;
+release savepoint before_rotation;
 
 set local role anon;
 do $$
@@ -229,6 +292,7 @@ begin
     raise exception 'bad confirmation %',result;
   end if;
   perform pg_temp.machine(token);
+  perform pg_temp.recovery_denied(ready,(result->>'request_id')::uuid,'already_committed');
   replay := public.voice_commit_draft(ready);
   if replay <> (result || '{"replayed":true}'::jsonb) then raise exception 'different receipt on replay'; end if;
   perform set_config('fixture.saved',result::text,true);
@@ -279,7 +343,9 @@ update tabedoki_voice.drafts set committed_at=clock_timestamp()-interval '91 sec
 set local role anon;
 do $$ begin
   perform pg_temp.machine(current_setting('fixture.token1'));
-  perform set_config('fixture.stale',public.voice_create_draft(gen_random_uuid(),pg_temp.foods())->>'draft_id',true);
+  perform set_config('fixture.stale_request',gen_random_uuid()::text,true);
+  perform set_config('fixture.stale',public.voice_create_draft(
+    current_setting('fixture.stale_request')::uuid,pg_temp.foods())->>'draft_id',true);
 end $$;
 set local role authenticated;
 do $$ begin
@@ -293,6 +359,8 @@ declare result jsonb;
 begin
   perform pg_temp.machine(current_setting('fixture.token1'));
   begin
+    perform pg_temp.recovery_denied(current_setting('fixture.stale')::uuid,
+      current_setting('fixture.stale_request')::uuid,'revision_conflict');
     perform public.voice_commit_draft(current_setting('fixture.stale')::uuid);
     raise exception 'stale writer was not stopped';
   exception when sqlstate 'PT409' then
@@ -303,7 +371,9 @@ begin
     raise exception 'later browser update lost the earlier receipt';
   end if;
   perform pg_temp.machine(current_setting('fixture.token1'));
-  perform set_config('fixture.expiring',public.voice_create_draft(gen_random_uuid(),pg_temp.foods())->>'draft_id',true);
+  perform set_config('fixture.expiring_request',gen_random_uuid()::text,true);
+  perform set_config('fixture.expiring',public.voice_create_draft(
+    current_setting('fixture.expiring_request')::uuid,pg_temp.foods())->>'draft_id',true);
 end $$;
 reset role;
 update tabedoki_voice.drafts set expires_at=clock_timestamp()-interval '1 second'
@@ -312,10 +382,14 @@ set local role anon;
 do $$ begin
   perform pg_temp.machine(current_setting('fixture.token1'));
   begin
+    perform pg_temp.recovery_denied(current_setting('fixture.expiring')::uuid,
+      current_setting('fixture.expiring_request')::uuid,'expired');
     perform public.voice_commit_draft(current_setting('fixture.expiring')::uuid);
     raise exception 'expired draft committed';
   exception when sqlstate 'PT410' then null; end;
-  perform set_config('fixture.revoking',public.voice_create_draft(gen_random_uuid(),pg_temp.foods())->>'draft_id',true);
+  perform set_config('fixture.revoking_request',gen_random_uuid()::text,true);
+  perform set_config('fixture.revoking',public.voice_create_draft(
+    current_setting('fixture.revoking_request')::uuid,pg_temp.foods())->>'draft_id',true);
 end $$;
 set local role authenticated;
 do $$ begin
@@ -331,6 +405,8 @@ set local role anon;
 do $$ begin
   perform pg_temp.machine(current_setting('fixture.token1'));
   begin
+    perform pg_temp.recovery_denied(current_setting('fixture.revoking')::uuid,
+      current_setting('fixture.revoking_request')::uuid,'unauthorized');
     perform public.voice_commit_draft(current_setting('fixture.revoking')::uuid);
     raise exception 'revoked draft committed';
   exception when sqlstate 'PT401' then null; end;
