@@ -1,3 +1,4 @@
+import './app/voice-entry';
 import { createRoot } from 'react-dom/client';
 import { initializeReminderEntry } from './app/reminder-entry';
 import { AuthGate } from './app/AuthGate';

@@ -21,6 +21,10 @@ import { normalizedName } from '../domain/food';
 
 import { useAppModel } from './useAppModel';
 import { useToday } from './useToday';
+import { consumeVoiceEntry, voiceSite } from './voice-entry';
+import { voiceRequest } from './voice-client';
+import { VoiceConnectionDialog } from '../features/voice/VoiceConnectionDialog';
+import type { Pairing } from '../features/voice/pairing';
 
 type Props = {
   store: DataStore;
@@ -34,6 +38,12 @@ type Props = {
   loginError?: string;
 };
 export function App({ store, initial, mode = 'cloud', email, userId, onLogout, onLogin, authBusy = false, loginError = '' }: Props) {
+  const [voice, setVoice] = useState<Pairing | 'settings' | 'invalid' | null>(null);
+  const voiceUser = voiceSite && mode === 'cloud' && email && userId ? userId : undefined;
+  useEffect(() => {
+    const entry = consumeVoiceEntry(voiceUser);
+    if (entry) setVoice(entry);
+  }, [voiceUser]);
   const [screen, setScreen] = useState<Screen>('inventory');
   const [reminderOpen, setReminderOpen] = useState(false);
   const [reminderInviteDismissed, setReminderInviteDismissed] = useState(() => {
@@ -77,10 +87,14 @@ export function App({ store, initial, mode = 'cloud', email, userId, onLogout, o
       <ScreenNavigation className="desktop-navigation mobile:hidden" screen={screen} onChange={setScreen} />
       <div className="header-actions flex items-center gap-1">
         <AccountMenu email={email} busy={saving || authBusy} onRefresh={refresh} onLogout={onLogout} onLogin={onLogin}
+          onVoice={voiceUser ? () => setVoice('settings') : undefined}
           onTemplates={() => { setFormError(''); setEditor({ templatesOnly: true }); }} onReminders={userId ? () => setReminderOpen(true) : undefined} />
       </div>
     </div></header>
     <main className="main mx-auto max-w-[1040px] px-8 pt-8 pb-10 mobile:px-4 mobile:pt-6 mobile:pb-[calc(110px+env(safe-area-inset-bottom))]">
+      {voice === 'invalid' && <p role="alert" className="mb-4 rounded-lg bg-expired-surface p-3 text-sm text-expired">
+        連携の確認期限が切れたか、アカウントが違います。Googleでログインし、アカウントメニューの「ChatGPT連携」からやり直してください。
+      </p>}
       {loginError && <p role="alert" className="notice notice-error mb-5 rounded-[10px] bg-expired-surface p-3 text-[13px] text-expired">{loginError}</p>}
       {showSaving && <p className="cloud-pending mb-4 text-[13px] text-muted" role="status" aria-label="保存状態">保存・読み込み中…</p>}
       {userId && !reminderInviteDismissed && data.items.length > 0 && !readReminderSettings(userId).enabled && <aside
@@ -127,6 +141,9 @@ export function App({ store, initial, mode = 'cloud', email, userId, onLogout, o
         <Icon name="plus" />
       </Button>
     </>}
+    {voiceSite && voiceUser && email && voice && voice !== 'invalid' && <VoiceConnectionDialog
+      userId={voiceUser} email={email} site={voiceSite} pairing={voice === 'settings' ? undefined : voice}
+      request={voiceRequest} onClose={() => setVoice(null)} />}
     {reminderOpen && userId && <ReminderSettingsDialog userId={userId} getAccessToken={reminderAccessToken} onClose={() => setReminderOpen(false)} />}
     {iconTarget && <FoodIconPicker foodName={iconTarget.name} category={iconTarget.category}
       selected={selectedFoodIcon(data.icons, iconTarget.name)} blocked={blocked || saving} error={blocked ? notice?.message : undefined}

@@ -3,3 +3,7 @@ verify_jwt = false
 
 [functions.send-registration-reminders]
 verify_jwt = false
+
+# Web は Supabase Auth で本人を検証。Site は署名検証と追加専用の委任を使用。
+[functions.voice-registration]
+verify_jwt = false

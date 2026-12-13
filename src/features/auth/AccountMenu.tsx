@@ -10,10 +10,11 @@ type Props = {
   onRefresh?: () => void;
   onTemplates?: () => void;
   onReminders?: () => void;
+  onVoice?: () => void;
   onLogout?: () => void;
   onLogin?: () => void;
 };
-export function AccountMenu({ email, busy, refreshDisabled = false, onRefresh, onTemplates, onReminders, onLogout, onLogin }: Props) {
+export function AccountMenu({ email, busy, refreshDisabled = false, onRefresh, onTemplates, onReminders, onVoice, onLogout, onLogin }: Props) {
   const { preference, setPreference } = useThemePreference();
   return <DropdownMenu modal={false}>
     <DropdownMenuTrigger asChild>
@@ -27,6 +28,7 @@ export function AccountMenu({ email, busy, refreshDisabled = false, onRefresh, o
       {onLogout && <DropdownMenuItem disabled={busy} onSelect={onLogout}>ログアウト</DropdownMenuItem>}
       {onTemplates && <DropdownMenuItem disabled={busy} onSelect={onTemplates}>定番食品の管理</DropdownMenuItem>}
       {onReminders && <DropdownMenuItem disabled={busy} onSelect={onReminders}>通知の設定</DropdownMenuItem>}
+      {onVoice && <DropdownMenuItem disabled={busy} onSelect={onVoice}>ChatGPT連携</DropdownMenuItem>}
       <div role="separator" className="my-1 border-t border-border" />
       <p className="mx-2 mt-2 mb-1 text-xs font-semibold text-muted">表示モード</p>
       <DropdownMenuRadioGroup value={preference} onValueChange={value => setPreference(value as ThemePreference)}>

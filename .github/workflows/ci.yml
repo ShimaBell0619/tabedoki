@@ -43,8 +43,8 @@ jobs:
         uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
         with:
           deno-version: v2.9.6
-      - name: Check reminder Edge Functions
-        run: deno check --node-modules-dir=auto supabase/functions/reminder-preferences/index.ts supabase/functions/send-registration-reminders/index.ts
+      - name: Check Edge Functions
+        run: deno check --node-modules-dir=auto supabase/functions/reminder-preferences/index.ts supabase/functions/send-registration-reminders/index.ts supabase/functions/voice-registration/index.ts
 
   db-test:
     runs-on: ubuntu-latest
@@ -85,4 +85,5 @@ jobs:
           done
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/user_data.sql
           psql -X -v ON_ERROR_STOP=1 -f supabase/tests/reminders.sql
+          psql -X -v ON_ERROR_STOP=1 -f supabase/tests/voice_registration.sql
           psql -X -v ON_ERROR_STOP=1 -c "DO \$\$ BEGIN IF (SELECT count(*) FROM public.user_data) <> 0 THEN RAISE EXCEPTION 'SQL test did not roll back'; END IF; END \$\$;"

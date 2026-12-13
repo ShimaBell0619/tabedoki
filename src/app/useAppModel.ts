@@ -6,6 +6,7 @@ import type { AppData } from '../domain/app-data.ts';
 import type { DataStore, Snapshot } from '../data/cloud';
 import { addShopping, registerPurchase, setBought, shoppingFrom, type ShoppingItem } from '../domain/shopping';
 import { useCloudData } from './useCloudData';
+import { voiceSite } from './voice-entry';
 import { markFoodRegistered } from '../features/reminders/reminder-client';
 import { reminderAccessToken } from './reminder-auth';
 
@@ -28,7 +29,7 @@ export function useAppModel(store: DataStore, initial: Snapshot, mode: 'local' |
   const { data, committed, saving, showSaving, blocked, commitData, refresh } = useCloudData(store, initial, showError, () => {
     setFormError('');
     setNotice(mode === 'local' ? '端末のデータを再取得しました。' : 'クラウドを再取得しました。入力中の内容は残っています。');
-  });
+  }, mode === 'cloud' && !!userId && !!voiceSite);
   function openForm(item?: Food, purchase?: ShoppingItem) {
     foodSaved.current = false;
     setFormError(''); setEditor({ item, purchase, templatesOnly: false });
