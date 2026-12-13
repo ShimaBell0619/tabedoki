@@ -10,7 +10,7 @@ function client(initial=row()) {
   const db = { get row() {return current;}, set row(v) {current=v;}, set mode(v) {mode=v;}, get calls(){return calls;}, release(){pause?.();},
     from() {
       let operation='read', payload, rev, owner;
-      const query = {retry(){return query;},select(){return query;}, eq(key,value){if(key==='revision')rev=value;else owner=value;return query;},
+      const query = {abortSignal(){return query;},retry(){return query;},select(){return query;}, eq(key,value){if(key==='revision')rev=value;else owner=value;return query;},
         insert(v){operation='insert';payload=v;return query;}, update(v){operation='update';payload=v;return query;},
         async maybeSingle(){
           if(operation==='read') return mode==='offline' ? {data:null,error:{code:'offline'}} : {data:current,error:null};
@@ -74,4 +74,42 @@ test('v4とv5の端末データを正本優先で明示移行でき、原文に�
   map.set(STORAGE_KEY, '{broken');
   assert.equal(localSource(store)?.data, null);
   assert.equal(localSource(store)?.raw, '{broken');
+});
+
+test('復帰時は新しい版を画面が採用した場合だけ次回保存の基準を進める',async()=>{
+  const c=client(row(2)), store=new CloudStore(c,'A'), signal=new AbortController().signal;
+  const base=await store.load();
+  for(const candidate of [null,row(1),row(2)]) {
+    c.row=candidate;
+    await store.reconcile(signal,()=>assert.fail('stale or missing row'));
+    assert.equal(store.snapshot,base);
+  }
+  c.row=row(3,'B');
+  await assert.rejects(store.reconcile(signal,()=>assert.fail('foreign row')),e=>e.kind==='invalid');
+  assert.equal(store.snapshot,base);
+  c.row=row(3);
+  await store.reconcile(signal,()=>false);
+  assert.equal(store.snapshot,base);
+  await assert.rejects(store.save(data),e=>e.kind==='conflict');
+  let rendered;
+  await store.reconcile(signal,next=>{rendered=next;return true;});
+  assert.equal(store.snapshot.data,rendered);
+  assert.equal((await store.save(data)).revision,4);
+});
+
+test('離脱や手動再取得の前に開始した復帰処理で後の保存基準を変えない',async()=>{
+  const c=client(), store=new CloudStore(c,'A');
+  const base=await store.load();
+  c.row=row(2);
+  const controller=new AbortController();
+  const old=store.reconcile(controller.signal,()=>assert.fail('aborted read'));
+  controller.abort();
+  await old;
+  assert.equal(store.snapshot,base);
+  c.row=row(3);
+  const first=store.load();
+  c.row=row(4);
+  const second=store.reconcile(new AbortController().signal,()=>assert.fail('base changed'));
+  await Promise.all([first,second]);
+  assert.equal(store.snapshot.revision,3);
 });

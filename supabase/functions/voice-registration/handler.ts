@@ -210,7 +210,18 @@ async function machine(config: Config, send: Transport, request: Request, path: 
     if (!isUuid(r.draft_id) || !timestamp(r.expires_at) || !validItems(r.items)) unavailable();
     return { draftId: r.draft_id, expiresAt: r.expires_at, items: r.items };
   }
-  if (!only(body, []) || !isUuid(draftId)) invalid();
+  if (!isUuid(draftId)) invalid();
+  if (path.endsWith('/recover')) {
+    if (!only(body, ['requestId']) || !isUuid(body.requestId)) invalid();
+    const pending = await rpc(config, send, headers, 'recover_draft', {
+      p_draft_id: draftId, p_request_id: body.requestId,
+    });
+    if (pending.draft_id !== draftId || pending.request_id !== body.requestId
+      || !timestamp(pending.expires_at) || !validItems(pending.items)) unavailable();
+    if (Date.parse(pending.expires_at as string) <= Date.now()) throw new Fault(410, 'expired');
+    return { draftId, requestId: body.requestId, expiresAt: pending.expires_at, items: pending.items };
+  }
+  if (!path.endsWith('/commit') || !only(body, [])) invalid();
   const r = await rpc(config, send, headers, 'commit_draft', { p_draft_id: draftId });
   if (!isUuid(r.receipt_id) || !isUuid(r.request_id) || typeof r.count !== 'number' || !Number.isInteger(r.count)
     || r.count < 1 || r.count > 20 || typeof r.revision !== 'number' || !Number.isSafeInteger(r.revision)
@@ -227,7 +238,7 @@ export function createVoiceHandler(env: Env, send: Transport) {
       const url = new URL(request.url);
       const path = url.pathname.match(/^\/(?:functions\/v1\/)?voice-registration(\/.*)$/)?.[1] ?? '';
       const browser = ['/connection', '/connection/revoke', '/pairing/authorize'].includes(path);
-      const draftId = path.match(/^\/drafts\/([^/]+)\/commit$/)?.[1];
+      const draftId = path.match(/^\/drafts\/([^/]+)\/(?:commit|recover)$/)?.[1];
       if (url.search || (!browser && !['/pairing/exchange', '/drafts'].includes(path) && !isUuid(draftId))) {
         throw new Fault(404, 'invalid_input');
       }
